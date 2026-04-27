@@ -640,72 +640,43 @@ internal sealed class RenderPanel : Panel
             return new PointF(w / 2f + wx, h * 0.55f + py);
         }
 
-        // Build all renderable polygons (top + sides), with depth + 3D normal
+        // Build flat polygons at z=0 (no extrusion). Each face stays as the user drew it.
         var polys = new List<RenderPoly>();
         for (int fi = 0; fi < s.Faces.Count; fi++)
         {
             var face = s.Faces[fi];
-            float fh = s.FaceHeights[fi];
             var col = s.FaceColors[fi];
 
-            // Top polygon
-            var topPts3 = face.Select(i => new Vec3(s.Vertices[i].X, s.Vertices[i].Y, fh)).ToArray();
+            var pts3 = face.Select(i => new Vec3(s.Vertices[i].X, s.Vertices[i].Y, 0)).ToArray();
             polys.Add(new RenderPoly
             {
-                World = topPts3,
-                Screen = topPts3.Select(v => Project(v.X, v.Y, v.Z)).ToArray(),
+                World = pts3,
+                Screen = pts3.Select(v => Project(v.X, v.Y, v.Z)).ToArray(),
                 Normal = new Vec3(0, 0, 1),
                 BaseColor = col
             });
-
-            // Side polygons
-            for (int i = 0; i < face.Length; i++)
-            {
-                var a = s.Vertices[face[i]];
-                var b = s.Vertices[face[(i + 1) % face.Length]];
-                float dx = b.X - a.X, dy = b.Y - a.Y;
-                // Outward normal (CCW polygon, screen-y-down): for our EnsureCcw using
-                // (q.X-p.X)*(q.Y+p.Y) the "positive" winding here gives outward as (dy, -dx).
-                var n = new Vec3(dy, -dx, 0).Normalized();
-                var quad = new[]
-                {
-                    new Vec3(a.X, a.Y, 0),
-                    new Vec3(b.X, b.Y, 0),
-                    new Vec3(b.X, b.Y, fh),
-                    new Vec3(a.X, a.Y, fh),
-                };
-                polys.Add(new RenderPoly
-                {
-                    World = quad,
-                    Screen = quad.Select(v => Project(v.X, v.Y, v.Z)).ToArray(),
-                    Normal = n,
-                    BaseColor = ShiftColor(col, -20)
-                });
-            }
         }
 
-        // Shadows: project each top polygon onto z=0 from each light, then onto screen
+        // Soft "shadow" wash under each face from each light: scale the polygon
+        // away from the light's ground projection to suggest a cast shadow even
+        // though faces are coplanar with the ground.
         if (lit)
         {
             foreach (var l in s.Lights)
             {
-                foreach (var poly in polys.Where(p => p.Normal.Z > 0.5f))
+                foreach (var poly in polys)
                 {
                     var projected = new PointF[poly.World.Length];
-                    bool ok = true;
+                    // Direction factor: shadow grows as the light gets lower / farther.
+                    float spread = MathF.Max(0.05f, 60f / MathF.Max(20f, l.Height));
                     for (int i = 0; i < poly.World.Length; i++)
                     {
                         var P = poly.World[i];
-                        // light at (lx, ly, lz). Project P along ray from light to ground z=0
-                        float lz = l.Height;
-                        if (lz - P.Z <= 0.001f) { ok = false; break; }
-                        float t = lz / (lz - P.Z);
-                        float gx = l.Pos.X + (P.X - l.Pos.X) * t;
-                        float gy = l.Pos.Y + (P.Y - l.Pos.Y) * t;
+                        float gx = P.X + (P.X - l.Pos.X) * spread;
+                        float gy = P.Y + (P.Y - l.Pos.Y) * spread;
                         projected[i] = Project(gx, gy, 0);
                     }
-                    if (!ok) continue;
-                    using var sh = new SolidBrush(Color.FromArgb(55, 0, 0, 0));
+                    using var sh = new SolidBrush(Color.FromArgb(45, 0, 0, 0));
                     g.FillPolygon(sh, projected);
                 }
             }
